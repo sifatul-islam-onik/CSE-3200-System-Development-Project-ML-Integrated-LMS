@@ -2,67 +2,7 @@ import React from 'react';
 import * as XLSX from 'xlsx';
 import { SheetLoader } from './LoadingSpinner';
 
-// ── helpers (mirrors POCalcSheet / POCalcMaxSheet logic) ──────────────────────
-
-const parseMappedPOs = (ploAssessed) => {
-  const set = new Set();
-  if (ploAssessed && ploAssessed.trim()) {
-    ploAssessed.split(',').forEach(part => {
-      const n = parseInt(part.trim());
-      if (!isNaN(n) && n > 0) set.add(n);
-    });
-  }
-  return set;
-};
-
-// POCalc Theory only: =MMULT(coAttainmentPct_row, normalizedCOPO_col) / 100
-const buildNormalizedMap = (clos, programOutcomes) => {
-  const columnTotals = programOutcomes.map((_, poIdx) => {
-    const poNumber = poIdx + 1;
-    return clos.reduce((sum, clo) =>
-      sum + (parseMappedPOs(clo.ploAssessed || '').has(poNumber) ? 1 : 0), 0);
-  });
-  return clos.map(clo => {
-    const mapped = parseMappedPOs(clo.ploAssessed || '');
-    return programOutcomes.map((_, poIdx) => {
-      const ct = columnTotals[poIdx];
-      return (mapped.has(poIdx + 1) && ct > 0) ? 1 / ct : 0;
-    });
-  });
-};
-
-const computePoCalcTheory = (coAttainmentData, clos, programOutcomes) => {
-  if (!coAttainmentData?.length || !clos.length || !programOutcomes.length) return [];
-  const normMap = buildNormalizedMap(clos, programOutcomes);
-  return coAttainmentData.map(studentRow => {
-    const poValues = programOutcomes.map((_, poIdx) => {
-      const mmult = clos.reduce((sum, clo, coIdx) => {
-        const cn = (clo.cloNumber || '').toString().replace('CLO', 'CO');
-        return sum + (studentRow.coValues[cn] || 0) * normMap[coIdx][poIdx];
-      }, 0);
-      return parseFloat((mmult / 100).toFixed(4));
-    });
-    return { rollNumber: studentRow.rollNumber, poValues };
-  });
-};
-
-// POCalcMax Theory only: =MIN(MMULT(binary_row, coPOMap_col), 1)
-const computePoCalcMaxTheory = (coAttainmentData, clos, programOutcomes) => {
-  if (!coAttainmentData?.length || !clos.length || !programOutcomes.length) return [];
-  return coAttainmentData.map(studentRow => {
-    const poValues = programOutcomes.map((_, poIdx) => {
-      const poNumber = poIdx + 1;
-      const mmult = clos.reduce((sum, clo) => {
-        const cn = (clo.cloNumber || '').toString().replace('CLO', 'CO');
-        const binary = (studentRow.coValues[cn] || 0) >= 55 ? 1 : 0;
-        const mapped = parseMappedPOs(clo.ploAssessed || '').has(poNumber) ? 1 : 0;
-        return sum + binary * mapped;
-      }, 0);
-      return Math.min(mmult, 1);
-    });
-    return { rollNumber: studentRow.rollNumber, poValues };
-  });
-};
+import { computeCoursePOValues } from '../../utils/poAttainment';
 
 // Formula: =IF(IF(POCalc!val >= 0.55, 1, 0) = POCalcMax!val, "Ok", "Prob")
 const PO_THRESHOLD = 0.55;
@@ -76,8 +16,8 @@ const CheckPOSheet = ({ selectedCourse, clos, programOutcomes, poCalcStudents, t
   const isTheoryCourse = lastDigit % 2 === 1;
 
   const safeClos = clos || [];
-  const poCalcRows   = computePoCalcTheory(theoryCoAttainmentData, safeClos, programOutcomes);
-  const poCalcMaxRows = computePoCalcMaxTheory(theoryCoAttainmentData, safeClos, programOutcomes);
+  const poCalcRows   = computeCoursePOValues(theoryCoAttainmentData, safeClos, programOutcomes);
+  const poCalcMaxRows = computeCoursePOValues(theoryCoAttainmentData, safeClos, programOutcomes, true);
 
   // Build lookup maps by rollNumber for fast access
   const poCalcMap   = Object.fromEntries(poCalcRows.map(r => [String(r.rollNumber).trim(), r.poValues]));
@@ -85,8 +25,9 @@ const CheckPOSheet = ({ selectedCourse, clos, programOutcomes, poCalcStudents, t
 
   const getCheck = (rollNumber, poIdx) => {
     const roll = String(rollNumber).trim();
-    const calcVal  = (poCalcMap[roll]   || [])[poIdx] ?? 0;
-    const maxVal   = (poCalcMaxMap[roll] || [])[poIdx] ?? 0;
+    const calcVal = poCalcMap[roll]?.[poIdx];
+    const maxVal = poCalcMaxMap[roll]?.[poIdx];
+    if (calcVal == null || maxVal == null) return '--';
     const binary   = calcVal >= PO_THRESHOLD ? 1 : 0;
     return binary === maxVal ? 'Ok' : 'Prob';
   };
@@ -148,12 +89,15 @@ const CheckPOSheet = ({ selectedCourse, clos, programOutcomes, poCalcStudents, t
                   </td>
                   {programOutcomes.map((_, pIdx) => {
                     const result = getCheck(student.rollNumber, pIdx);
+                    const resultStyle = {
+                      Ok: { color: '#155724', backgroundColor: '#d4edda' },
+                      Prob: { color: '#721c24', backgroundColor: '#f8d7da' },
+                    }[result];
                     return (
                       <td key={pIdx} style={{
                         textAlign: 'center',
                         fontWeight: 'bold',
-                        color: result === 'Ok' ? '#155724' : '#721c24',
-                        backgroundColor: result === 'Ok' ? '#d4edda' : '#f8d7da',
+                        ...resultStyle,
                       }}>
                         {result}
                       </td>

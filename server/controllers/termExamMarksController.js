@@ -1,10 +1,12 @@
 const TermExamMarks = require('../models/TermExamMarks');
 const Course = require('../models/Course');
 const User = require('../models/User');
+const TermExamAttainment = require('../models/TermExamAttainment');
+const { validateTermExamMarks } = require('../utils/termExamMarks');
 
 exports.saveTermExamMarks = async (req, res) => {
   try {
-    const { studentId, courseId, section, marks, totalMarks, imageUrl } = req.body;
+    const { studentId, courseId, section, marks, imageUrl } = req.body;
 
     if (!studentId || !courseId || !marks) {
       return res.status(400).json({
@@ -76,6 +78,12 @@ exports.saveTermExamMarks = async (req, res) => {
       }
     }
 
+    const allocationField = section === 'B' ? 'sectionBRows' : 'sectionARows';
+    const allocation = section && await TermExamAttainment.findOne({ course: courseId })
+      .select(allocationField).lean();
+    const { error, totalMarks } = validateTermExamMarks(marks, section, allocation?.[allocationField]);
+    if (error) return res.status(400).json({ success: false, message: error });
+
     const termExamMarks = await TermExamMarks.findOneAndUpdate(
       { 
         student: studentId, 
@@ -84,7 +92,7 @@ exports.saveTermExamMarks = async (req, res) => {
       },
       {
         marks,
-        totalMarks: totalMarks || 0,
+        totalMarks,
         imageUrl: imageUrl || null,
         enteredBy: req.user._id,
         lastModified: Date.now()

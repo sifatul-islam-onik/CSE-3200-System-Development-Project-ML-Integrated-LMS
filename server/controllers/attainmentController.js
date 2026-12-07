@@ -6,6 +6,7 @@ const LabActivityAttainment = require('../models/LabActivityAttainment');
 const TermExamMarks = require('../models/TermExamMarks');
 const TermExamAttainment = require('../models/TermExamAttainment');
 const CourseOutcome = require('../models/CourseOutcome');
+const { parseTermExamMark } = require('../utils/termExamMarks');
 const {
   calculateTheoryCoAttainmentByStudent,
   calculateLabCoAttainmentByStudent,
@@ -149,54 +150,28 @@ const buildRollFallback = (rows) => {
   return list;
 };
 
-const getMark = (marksObj, row, question) => {
-  try {
-    let marks = marksObj;
-    if (marks instanceof Map) {
-      const tmp = {};
-      for (const [k, v] of marks.entries()) {
-        tmp[k] = v instanceof Map ? Object.fromEntries(v) : v;
-      }
-      marks = tmp;
+const buildSectionRow = (examMark, questionOffset = 0, missingRoll = '', missingName = '') => {
+  const row = {
+    rollNumber: examMark.student?.roll || missingRoll,
+    name: examMark.student?.name || missingName,
+    attemptedQuestions: [],
+  };
+
+  for (let question = 1; question <= 4; question++) {
+    const examQuestion = String(question + questionOffset);
+    let attempted = false;
+    for (const part of ['a', 'b', 'c', 'd']) {
+      const parts = examMark.marks;
+      const marks = parts instanceof Map ? parts.get(part) : parts?.[part];
+      const value = marks instanceof Map ? marks.get(examQuestion) : marks?.[examQuestion];
+      const mark = parseTermExamMark(value);
+      row['Q' + question + part] = Number.isFinite(mark) ? mark : 0;
+      attempted ||= Number.isFinite(mark);
     }
-    if (!marks || !marks[row]) return 0;
-    let rowData = marks[row];
-    if (rowData instanceof Map) rowData = Object.fromEntries(rowData);
-    if (!rowData || typeof rowData !== 'object') return 0;
-    const value = rowData[question] !== undefined ? rowData[question] : rowData[String(question)];
-    if (value === '' || value === null || value === undefined) return 0;
-    const parsed = parseFloat(value);
-    return isNaN(parsed) ? 0 : parsed;
-  } catch {
-    return 0;
+    if (attempted) row.attemptedQuestions.push(question);
   }
+  return row;
 };
-
-const buildSectionARow = (examMark) => ({
-  rollNumber: examMark.student?.roll || '',
-  name: examMark.student?.name || '',
-  Q1a: getMark(examMark.marks, 'a', '1'), Q1b: getMark(examMark.marks, 'b', '1'),
-  Q1c: getMark(examMark.marks, 'c', '1'), Q1d: getMark(examMark.marks, 'd', '1'),
-  Q2a: getMark(examMark.marks, 'a', '2'), Q2b: getMark(examMark.marks, 'b', '2'),
-  Q2c: getMark(examMark.marks, 'c', '2'), Q2d: getMark(examMark.marks, 'd', '2'),
-  Q3a: getMark(examMark.marks, 'a', '3'), Q3b: getMark(examMark.marks, 'b', '3'),
-  Q3c: getMark(examMark.marks, 'c', '3'), Q3d: getMark(examMark.marks, 'd', '3'),
-  Q4a: getMark(examMark.marks, 'a', '4'), Q4b: getMark(examMark.marks, 'b', '4'),
-  Q4c: getMark(examMark.marks, 'c', '4'), Q4d: getMark(examMark.marks, 'd', '4'),
-});
-
-const buildSectionBRow = (examMark) => ({
-  rollNumber: examMark.student?.roll || '',
-  name: examMark.student?.name || '',
-  Q1a: getMark(examMark.marks, 'a', '5'), Q1b: getMark(examMark.marks, 'b', '5'),
-  Q1c: getMark(examMark.marks, 'c', '5'), Q1d: getMark(examMark.marks, 'd', '5'),
-  Q2a: getMark(examMark.marks, 'a', '6'), Q2b: getMark(examMark.marks, 'b', '6'),
-  Q2c: getMark(examMark.marks, 'c', '6'), Q2d: getMark(examMark.marks, 'd', '6'),
-  Q3a: getMark(examMark.marks, 'a', '7'), Q3b: getMark(examMark.marks, 'b', '7'),
-  Q3c: getMark(examMark.marks, 'c', '7'), Q3d: getMark(examMark.marks, 'd', '7'),
-  Q4a: getMark(examMark.marks, 'a', '8'), Q4b: getMark(examMark.marks, 'b', '8'),
-  Q4c: getMark(examMark.marks, 'c', '8'), Q4d: getMark(examMark.marks, 'd', '8'),
-});
 
 const extractCONumbers = (sectionARows, courseOutcomes) => {
   if (courseOutcomes && courseOutcomes.length > 0) {
@@ -217,8 +192,8 @@ const loadCourseAttainmentData = async (courseId) => {
     TermExamMarks.find({ course: courseId, section: 'B' }).populate('student', 'roll name').lean(),
   ]);
 
-  const sectionAObtainedRows = (termMarksA || []).map(buildSectionARow);
-  const sectionBObtainedRows = (termMarksB || []).map(buildSectionBRow);
+  const sectionAObtainedRows = (termMarksA || []).map(mark => buildSectionRow(mark));
+  const sectionBObtainedRows = (termMarksB || []).map(mark => buildSectionRow(mark, 4));
 
   const sectionARows = termExamDoc ? termExamDoc.sectionARows : [];
   const sectionBRows = termExamDoc ? termExamDoc.sectionBRows : [];
@@ -1862,145 +1837,8 @@ exports.getSectionAData = async (req, res) => {
       }
     }
 
-    let sectionAObtainedRows = [];
-    let sectionBObtainedRows = [];
-    
-    if (termExamMarksA && termExamMarksA.length > 0) {
-      const getMark = (marksObj, row, question) => {
-        try {
-          let marks = marksObj;
-          if (marksObj instanceof Map) {
-            marks = {};
-            for (const [key, value] of marksObj.entries()) {
-              marks[key] = value instanceof Map ? Object.fromEntries(value) : value;
-            }
-          }
-          
-          if (!marks || !marks[row]) {
-            return 0;
-          }
-          
-          let rowData = marks[row];
-          
-          if (rowData instanceof Map) {
-            rowData = Object.fromEntries(rowData);
-          }
-          
-          if (!rowData || typeof rowData !== 'object') {
-            return 0;
-          }
-          
-          const value = rowData[question] !== undefined ? rowData[question] : rowData[String(question)];
-          
-          if (value === '' || value === null || value === undefined) {
-            return 0;
-          }
-          
-          const parsed = parseFloat(value);
-          const result = isNaN(parsed) ? 0 : parsed;
-          return result;
-        } catch (error) {
-          console.error(`[getMark] Error getting mark for ${row}${question}:`, error);
-          return 0;
-        }
-      };
-      
-      termExamMarksA.forEach((examMark) => {
-        const student = examMark.student;
-        const marks = examMark.marks;
-        
-        const sectionARow = {
-          rollNumber: student?.roll || 'N/A',
-          name: student?.name || 'Unknown',
-          Q1a: getMark(marks, 'a', '1'),
-          Q1b: getMark(marks, 'b', '1'),
-          Q1c: getMark(marks, 'c', '1'),
-          Q1d: getMark(marks, 'd', '1'),
-          Q2a: getMark(marks, 'a', '2'),
-          Q2b: getMark(marks, 'b', '2'),
-          Q2c: getMark(marks, 'c', '2'),
-          Q2d: getMark(marks, 'd', '2'),
-          Q3a: getMark(marks, 'a', '3'),
-          Q3b: getMark(marks, 'b', '3'),
-          Q3c: getMark(marks, 'c', '3'),
-          Q3d: getMark(marks, 'd', '3'),
-          Q4a: getMark(marks, 'a', '4'),
-          Q4b: getMark(marks, 'b', '4'),
-          Q4c: getMark(marks, 'c', '4'),
-          Q4d: getMark(marks, 'd', '4')
-        };
-        
-        sectionAObtainedRows.push(sectionARow);
-      });
-    }
-    
-    if (termExamMarksB && termExamMarksB.length > 0) {
-      const getMark = (marksObj, row, question) => {
-        try {
-          let marks = marksObj;
-          if (marksObj instanceof Map) {
-            marks = {};
-            for (const [key, value] of marksObj.entries()) {
-              marks[key] = value instanceof Map ? Object.fromEntries(value) : value;
-            }
-          }
-          
-          if (!marks || !marks[row]) {
-            return 0;
-          }
-          
-          let rowData = marks[row];
-          
-          if (rowData instanceof Map) {
-            rowData = Object.fromEntries(rowData);
-          }
-          
-          if (!rowData || typeof rowData !== 'object') {
-            return 0;
-          }
-          
-          const value = rowData[question] !== undefined ? rowData[question] : rowData[String(question)];
-          
-          if (value === '' || value === null || value === undefined) {
-            return 0;
-          }
-          
-          const parsed = parseFloat(value);
-          const result = isNaN(parsed) ? 0 : parsed;
-          return result;
-        } catch (error) {
-          console.error(`[getMark] Error getting mark for ${row}${question}:`, error);
-          return 0;
-        }
-      };
-      
-      termExamMarksB.forEach((examMark) => {
-        const student = examMark.student;
-        const marks = examMark.marks;
-        
-        const sectionBRow = {
-          rollNumber: student?.roll || 'N/A',
-          name: student?.name || 'Unknown',
-          Q1a: getMark(marks, 'a', '5'),
-          Q1b: getMark(marks, 'b', '5'),
-          Q1c: getMark(marks, 'c', '5'),
-          Q1d: getMark(marks, 'd', '5'),
-          Q2a: getMark(marks, 'a', '6'),
-          Q2b: getMark(marks, 'b', '6'),
-          Q2c: getMark(marks, 'c', '6'),
-          Q2d: getMark(marks, 'd', '6'),
-          Q3a: getMark(marks, 'a', '7'),
-          Q3b: getMark(marks, 'b', '7'),
-          Q3c: getMark(marks, 'c', '7'),
-          Q3d: getMark(marks, 'd', '7'),
-          Q4a: getMark(marks, 'a', '8'),
-          Q4b: getMark(marks, 'b', '8'),
-          Q4c: getMark(marks, 'c', '8'),
-          Q4d: getMark(marks, 'd', '8')
-        };
-        sectionBObtainedRows.push(sectionBRow);
-      });
-    }
+    const sectionAObtainedRows = termExamMarksA.map(mark => buildSectionRow(mark, 0, 'N/A', 'Unknown'));
+    const sectionBObtainedRows = termExamMarksB.map(mark => buildSectionRow(mark, 4, 'N/A', 'Unknown'));
 
     let responseData = sectionAData || null;
     

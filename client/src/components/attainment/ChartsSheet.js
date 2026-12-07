@@ -1,4 +1,5 @@
-﻿import React, { useRef, useState } from 'react';
+import { computePOValues, summarizeBinaryPO } from '../../utils/poAttainment';
+import React, { useRef, useState } from 'react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { SheetLoader } from './LoadingSpinner';
@@ -78,25 +79,12 @@ const avgPOAttainment = (coAttainmentData, combinedCOPOMatrix, programOutcomes) 
   return poSums.map(s => parseFloat((s / coAttainmentData.length).toFixed(4)));
 };
 
-// =IF(ISNUMBER(POCalcMax!AC$133), POCalcMax!AC$133, 0)
-// POCalcMax Theory+Lab: MIN(MMULT(binary(>=55)_row, combinedCOPOMap_col), 1) per student, then average
-// Returns array of PO averages in 0â€“1 scale (multiply Ã—100 to display as %)
-const avgPOAttainmentMax = (coAttainmentData, combinedCOPOMatrix, programOutcomes) => {
-  if (!coAttainmentData?.length || !combinedCOPOMatrix || !programOutcomes.length) return [];
-  const coKeys = Object.keys(combinedCOPOMatrix);
-  const poSums = new Array(programOutcomes.length).fill(0);
-  coAttainmentData.forEach(row => {
-    programOutcomes.forEach((_, poIdx) => {
-      const poNumber = poIdx + 1;
-      const mmult = coKeys.reduce((s, cn) => {
-        const binary = (row.coValues?.[cn] || 0) >= 55 ? 1 : 0;
-        const mapped = (combinedCOPOMatrix[cn] || []).includes(poNumber) ? 1 : 0;
-        return s + binary * mapped;
-      }, 0);
-      poSums[poIdx] += Math.min(mmult, 1);
-    });
+const avgPOAttainmentMax = (coAttainmentData, combinedMapping, programOutcomes) => {
+  const rows = computePOValues(coAttainmentData, programOutcomes, combinedMapping, true);
+  return programOutcomes.map((_, index) => {
+    const summary = summarizeBinaryPO(rows, index);
+    return summary ? Number((summary.proportion * 100).toFixed(2)) : null;
   });
-  return poSums.map(s => parseFloat((s / coAttainmentData.length).toFixed(4)));
 };
 
 const fmt = v => (v != null && v !== 0 && !isNaN(v)) ? v : '-';
@@ -195,13 +183,13 @@ const SingleBarChart = ({ title, labels, values, color = '#059669', yLabel = 'Ac
             <g key={i}>
               <rect
                 x={cx - barW / 2} y={PLOT_H - barH}
-                width={barW} height={Math.max(barH, wide ? 0 : 1)}
+                width={barW} height={values[i] === null ? 0 : Math.max(barH, wide ? 0 : 1)}
                 fill={wide ? color : (passed ? `url(#${gradId})` : '#f87171')}
                 rx={wide ? 2 : 3}
               />
-              {val > 0 && (
+              {(val > 0 || values[i] === null) && (
                 <text x={cx} y={PLOT_H - barH - (wide ? 4 : 5)} textAnchor="middle" fontSize={wide ? 12 : 11} fontWeight={wide ? undefined : '600'} fill={wide ? '#333' : '#1e293b'}>
-                  {val}
+                  {values[i] === null ? '--' : val}
                 </text>
               )}
               <text
@@ -319,6 +307,7 @@ const GroupedBarChart = ({ title, labels, series, yLabel, wide = false, hideBarT
           return (
             <g key={i}>
               {series.map((s, si) => {
+                if (s.values[i] === null) return null;
                 const val  = typeof s.values[i] === 'number' ? s.values[i] : 0;
                 const barH = (val / maxVal) * PLOT_H;
                 const bx   = groupStart + si * (barW + gap);
@@ -435,18 +424,15 @@ const ChartsSheet = ({
   const poEqWt     = avgPOAttainmentMax(equalWtCoAttainmentData,   combinedCOPOMatrix, programOutcomes);  // =IF(ISNUMBER(POCalcMax!AC$133),AC$133,0) Theory+Lab(Eq Wt)
 
   const poRows = [
-    { label: 'Achieved(%)',        vals: poAchieved.map(v => fmt(parseFloat((v * 100).toFixed(2)))) },
-    { label: 'Unnorm Achieved(%)', vals: poUnnorm.map(v   => fmt(parseFloat((v * 100).toFixed(2)))) },
-    { label: 'Eq. Wt. Achieved(%)', vals: poEqWt.map(v   => fmt(parseFloat((v * 100).toFixed(2)))) },
+    { label: 'Achieved(%)',        vals: poAchieved.map(value => value ?? '--') },
+    { label: 'Unnorm Achieved(%)', vals: poUnnorm.map(value => value ?? '--') },
+    { label: 'Eq. Wt. Achieved(%)', vals: poEqWt.map(value => value ?? '--') },
   ];
 
   // â”€â”€ Chart data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const coAchievedVals = coNames.map(cn => coAchieved[cn] || 0);
   const coUnnormVals   = coNames.map(cn => coUnnorm[cn]   || 0);
   const coEqWtVals     = coNames.map(cn => coEqWt[cn]     || 0);
-  const poAchievedVals = poAchieved.map(v => parseFloat((v * 100).toFixed(2)));
-  const poUnnormVals   = poUnnorm.map(v   => parseFloat((v * 100).toFixed(2)));
-  const poEqWtVals     = poEqWt.map(v     => parseFloat((v * 100).toFixed(2)));
 
   const thStyle = { backgroundColor: '#047857', color: 'white' };
   const labelStyle = { textAlign: 'center', fontWeight: 'bold', backgroundColor: '#e8f4f8', whiteSpace: 'nowrap' };
@@ -643,21 +629,21 @@ const ChartsSheet = ({
       <SingleBarChart
         title={`PO Attainment \u2014 ${pairLabel}`}
         labels={poNames}
-        values={poAchievedVals}
+        values={poAchieved}
         color="#059669"
         yLabel="Achieved (%)"
       />
       <SingleBarChart
         title={`PO Attainment (Unnorm) \u2014 ${pairLabel}`}
         labels={poNames}
-        values={poUnnormVals}
+        values={poUnnorm}
         color="#16a34a"
         yLabel="Unnorm Achieved (%)"
       />
       <SingleBarChart
         title={`PO Attainment (Eq. Wt.) \u2014 ${pairLabel}`}
         labels={poNames}
-        values={poEqWtVals}
+        values={poEqWt}
         color="#d97706"
         yLabel="Eq. Wt. Achieved (%)"
       />
@@ -666,9 +652,9 @@ const ChartsSheet = ({
         labels={poNames}
         hideBarText={true}
         series={[
-          { label: 'Achieved(%)',          values: poAchievedVals },
-          { label: 'Unnorm Achieved(%)',   values: poUnnormVals   },
-          { label: 'Eq. Wt. Achieved(%)', values: poEqWtVals     },
+          { label: 'Achieved(%)',          values: poAchieved },
+          { label: 'Unnorm Achieved(%)',   values: poUnnorm   },
+          { label: 'Eq. Wt. Achieved(%)', values: poEqWt     },
         ]}
       />
     </section>

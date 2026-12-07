@@ -123,7 +123,9 @@ const getSectionMarksDistribution = (coRow, studentObtainedRow, isSectionB = fal
     ['a', 'b', 'c', 'd'].forEach(part => {
       total += (parseFloat(studentObtainedRow[`Q${qNum}${part}`]) || 0);
     });
-    if (total > 0) answered.push(qNum + (isSectionB ? 4 : 0));
+    // Legacy derived rows contain numeric zero for blanks and have no attempt metadata.
+    const attempted = studentObtainedRow.attemptedQuestions?.includes(qNum) ?? total > 0;
+    if (attempted) answered.push(qNum + (isSectionB ? 4 : 0));
   }
 
   const combinationMap = {

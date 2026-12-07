@@ -78,6 +78,37 @@ describe('coAttainmentCalc', () => {
       expect(co1.attainmentLevel).toBe(2);
     });
 
+    it.each(['A', 'B'])('includes zero-mark attempts and excludes blanks in section %s', section => {
+      const data = buildTheoryData({
+        [`section${section}`]: {
+          [`section${section}Rows`]: [{ coNumber: 'CO1', Q1a: 10, Q2a: 10 }],
+          [`section${section}ObtainedRows`]: [
+            { rollNumber: 'one', Q1a: 0, Q2a: 8, attemptedQuestions: [1, 2] },
+            { rollNumber: 'two', Q1a: 0, Q2a: 8, attemptedQuestions: [2] },
+          ],
+        },
+      });
+      const students = [{ roll: 'one' }, { roll: 'two' }];
+      const results = calculateTheoryCoAttainmentByStudent(students, ['CO1'], data);
+      expect(results.map(row => row.coValues.CO1)).toEqual([40, 80]);
+      expect(statFor(calculateCourseCOAttainment('THEORY', students, ['CO1'], data), 'CO1'))
+        .toMatchObject({ studentsAttempted: 2, studentsPassed: 1 });
+    });
+
+    it.each([[6, 3], [5, 2], [4, 1], [3, 0]])('counts exactly 55%% and classifies %s of 10 passes', (passing, level) => {
+      const students = Array.from({ length: 10 }, (_, index) => ({ roll: String(index + 1) }));
+      const data = buildTheoryData({
+        sectionA: {
+          sectionARows: [{ coNumber: 'CO1', Q1a: 20 }],
+          sectionAObtainedRows: students.map(({ roll }, index) => ({
+            rollNumber: roll, Q1a: index < passing ? 11 : 10.99,
+          })),
+        },
+      });
+      expect(statFor(calculateCourseCOAttainment('THEORY', students, ['CO1'], data), 'CO1'))
+        .toMatchObject({ studentsPassed: passing, attainmentLevel: level });
+    });
+
     it('agrees with the per-student values shown in the CO Attainment sheet', () => {
       const data = buildTheoryData({
         sectionA: {

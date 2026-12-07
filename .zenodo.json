@@ -1,0 +1,32 @@
+{
+  "title": "OBESynK",
+  "description": "Open-source software for OCR-assisted handwritten mark entry and course and program outcome attainment reporting. Teachers verify the pre-filled marks before saving.",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "mit",
+  "creators": [
+    {
+      "name": "Islam, Md. Sifatul",
+      "affiliation": "Khulna University of Engineering & Technology"
+    },
+    {
+      "name": "Ahmed, Ishrat Binte",
+      "affiliation": "Khulna University of Engineering & Technology"
+    },
+    {
+      "name": "Alam, Kazi Saeed",
+      "affiliation": "Khulna University of Engineering & Technology"
+    },
+    {
+      "name": "Hossain, Sk. Imran",
+      "affiliation": "Khulna University of Engineering & Technology"
+    }
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.5281/zenodo.23387173",
+      "relation": "isSupplementedBy",
+      "resource_type": "dataset"
+    }
+  ]
+}

@@ -9,6 +9,7 @@ const dbHandler = require('../setup/db');
 const User = require('../../models/User');
 const Course = require('../../models/Course');
 const CTAttainment = require('../../models/CTAttainment');
+const TermExamAttainment = require('../../models/TermExamAttainment');
 
 const generateTestToken = (userId, role) => {
     return jwt.sign({ id: userId, role }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN });
@@ -29,6 +30,7 @@ describe('Attainment Controller Test', () => {
     let studentToken;
     let courseId;
     let teacherId;
+    let studentId;
 
     beforeEach(async () => {
         // 1. Create a Teacher User
@@ -57,6 +59,7 @@ describe('Attainment Controller Test', () => {
             isActive: true
         });
         await student.save();
+        studentId = student._id;
         studentToken = generateTestToken(student._id, 'student');
 
         // 3. Create a Course assigned to the Teacher
@@ -90,6 +93,29 @@ describe('Attainment Controller Test', () => {
         });
         const savedCourse = await course.save();
         courseId = savedCourse._id;
+    });
+
+    it('validates saved exam marks and preserves zero attempts in the attainment view', async () => {
+        await TermExamAttainment.create({
+            course: courseId, sectionARows: [{ coNumber: 'CO1', Q1a: 5, Q2a: 10 }],
+        });
+        const save = (marks) => request(app).post('/api/term-exam-marks')
+            .set('Authorization', `Bearer ${teacherToken}`)
+            .send({ studentId, courseId, section: 'A', marks, totalMarks: 100 });
+
+        const valid = await save({ a: { '1': '0', '2': '7.5', '3': '' } });
+        expect(valid.status).toBe(200);
+        expect(valid.body.data.totalMarks).toBe(7.5);
+        for (const mark of ['-1', 'abc', '1x', '6']) {
+            expect((await save({ a: { '1': mark } })).status).toBe(400);
+        }
+
+        const section = await request(app).get(`/api/attainment/section-a/${courseId}`)
+            .set('Authorization', `Bearer ${teacherToken}`);
+        expect(section.status).toBe(200);
+        expect(section.body.data.sectionAObtainedRows[0]).toMatchObject({
+            Q1a: 0, Q2a: 7.5, Q3a: 0, attemptedQuestions: [1, 2],
+        });
     });
 
     it('should allow teacher to get sheets (courses assigned to them)', async () => {

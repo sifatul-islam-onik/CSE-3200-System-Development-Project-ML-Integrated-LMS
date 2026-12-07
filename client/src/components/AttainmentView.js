@@ -44,6 +44,10 @@ const formatNumber = (num) => {
   return parseFloat(Number(num).toFixed(2)).toString();
 };
 
+const getAttemptedQuestions = (row) => row.attemptedQuestions ?? [1, 2, 3, 4].filter(question => (
+  ['a', 'b', 'c', 'd'].reduce((total, part) => total + (parseFloat(row['Q' + question + part]) || 0), 0) > 0
+));
+
 const AttainmentView = ({ labDataRefreshKey = 0, preselectedAdminCourse = null }) => {
   const [sheetNames, setSheetNames] = useState([]);
   const [teacherCourses, setTeacherCourses] = useState([]);
@@ -527,17 +531,7 @@ const AttainmentView = ({ labDataRefreshKey = 0, preselectedAdminCourse = null }
             if (studentObtainedA) {
               const coRow = sectionARows.find(r => r.coNumber === coNumber);
               if (coRow) {
-                const answeredQuestions = [];
-                for (let qNum = 1; qNum <= 4; qNum++) {
-                  const parts = ['a', 'b', 'c', 'd'];
-                  const questionTotal = parts.reduce((sum, part) => {
-                    const field = `Q${qNum}${part}`;
-                    return sum + (parseFloat(studentObtainedA[field]) || 0);
-                  }, 0);
-                  if (questionTotal > 0) {
-                    answeredQuestions.push(qNum);
-                  }
-                }
+                const answeredQuestions = getAttemptedQuestions(studentObtainedA);
                 const answerCombination = answeredQuestions.length > 0 ? answeredQuestions.join(',') : 'None';
                 const combinationMap = {
                   '1,2,3': 'q123', '1,2,4': 'q124', '1,3,4': 'q134', '2,3,4': 'q234',
@@ -598,17 +592,7 @@ const AttainmentView = ({ labDataRefreshKey = 0, preselectedAdminCourse = null }
             if (studentObtainedB) {
               const coRow = sectionBRows.find(r => r.coNumber === coNumber);
               if (coRow) {
-                const answeredQuestions = [];
-                for (let qNum = 1; qNum <= 4; qNum++) {
-                  const parts = ['a', 'b', 'c', 'd'];
-                  const questionTotal = parts.reduce((sum, part) => {
-                    const field = `Q${qNum}${part}`;
-                    return sum + (parseFloat(studentObtainedB[field]) || 0);
-                  }, 0);
-                  if (questionTotal > 0) {
-                    answeredQuestions.push(qNum + 4); // Map 1-4 to 5-8 for display
-                  }
-                }
+                const answeredQuestions = getAttemptedQuestions(studentObtainedB).map(question => question + 4);
                 const answerCombination = answeredQuestions.length > 0 ? answeredQuestions.join(',') : 'None';
                 const combinationMap = {
                   '5,6,7': 'q123', '5,6,8': 'q124', '5,7,8': 'q134', '6,7,8': 'q234',
@@ -2563,24 +2547,10 @@ const AttainmentView = ({ labDataRefreshKey = 0, preselectedAdminCourse = null }
       }, 0);
     }, 0);
   };
-  const getStudentZeroCount = (studentRow) => {
-    let zeroCount = 0;
-    for (let qNum = 1; qNum <= 4; qNum++) {
-      if (getStudentQuestionTotal(studentRow, qNum) === 0) {
-        zeroCount++;
-      }
-    }
-    return zeroCount;
-  };
-  const getStudentAnswerCombination = (studentRow) => {
-    const answeredQuestions = [];
-    for (let qNum = 1; qNum <= 4; qNum++) {
-      if (getStudentQuestionTotal(studentRow, qNum) > 0) {
-        answeredQuestions.push(qNum);
-      }
-    }
-    return answeredQuestions.length > 0 ? answeredQuestions.join(',') : 'None';
-  };
+  const getStudentUnattemptedCount = (studentRow) => 4 - getAttemptedQuestions(studentRow).length;
+  const getStudentAnswerCombination = (studentRow) => (
+    getAttemptedQuestions(studentRow).join(',') || 'None'
+  );
   const answerCombinationToKey = (answerCombination) => {
     if (!answerCombination || answerCombination === 'None') return 'none';
     const combinationMap = {
@@ -2694,24 +2664,10 @@ const AttainmentView = ({ labDataRefreshKey = 0, preselectedAdminCourse = null }
       }, 0);
     }, 0);
   };
-  const getStudentZeroCountB = (studentRow) => {
-    let zeroCount = 0;
-    for (let qNum = 1; qNum <= 4; qNum++) {
-      if (getStudentQuestionTotalB(studentRow, qNum) === 0) {
-        zeroCount++;
-      }
-    }
-    return zeroCount;
-  };
-  const getStudentAnswerCombinationB = (studentRow) => {
-    const answeredQuestions = [];
-    for (let qNum = 1; qNum <= 4; qNum++) {
-      if (getStudentQuestionTotalB(studentRow, qNum) > 0) {
-        answeredQuestions.push(qNum + 4); // Map 1-4 to 5-8 for Section B display
-      }
-    }
-    return answeredQuestions.length > 0 ? answeredQuestions.join(',') : 'None';
-  };
+  const getStudentUnattemptedCountB = (studentRow) => 4 - getAttemptedQuestions(studentRow).length;
+  const getStudentAnswerCombinationB = (studentRow) => (
+    getAttemptedQuestions(studentRow).map(question => question + 4).join(',') || 'None'
+  );
   const answerCombinationToKeyB = (answerCombination) => {
     if (!answerCombination || answerCombination === 'None') return 'none';
     const combinationMap = {
@@ -3719,7 +3675,7 @@ const AttainmentView = ({ labDataRefreshKey = 0, preselectedAdminCourse = null }
             calculateDist={calculateDist}
             getStudentCOTotal={getStudentCOTotal}
             getStudentQuestionTotal={getStudentQuestionTotal}
-            getStudentZeroCount={getStudentZeroCount}
+            getStudentUnattemptedCount={getStudentUnattemptedCount}
             getStudentAnswerCombination={getStudentAnswerCombination}
             getStudentCODistribution={getStudentCODistribution}
             formatNumber={formatNumber}
@@ -3742,7 +3698,7 @@ const AttainmentView = ({ labDataRefreshKey = 0, preselectedAdminCourse = null }
             calculateDistB={calculateDistB}
             getStudentCOTotalB={getStudentCOTotalB}
             getStudentQuestionTotalB={getStudentQuestionTotalB}
-            getStudentZeroCountB={getStudentZeroCountB}
+            getStudentUnattemptedCountB={getStudentUnattemptedCountB}
             getStudentAnswerCombinationB={getStudentAnswerCombinationB}
             getStudentCODistributionB={getStudentCODistributionB}
             formatNumber={formatNumber}

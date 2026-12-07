@@ -313,7 +313,7 @@ const MarkEntry = ({ course, students, section, onClose }) => {
     if (!savedMarks) {
       // No saved marks in database, check if current marks are empty
       const isEmpty = Object.values(marks).every(q => 
-        Object.values(q).every(v => !v || v === '')
+        Object.values(q).every(v => v == null || v === '')
       );
       return !isEmpty;
     }

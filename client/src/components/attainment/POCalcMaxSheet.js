@@ -2,60 +2,8 @@ import React from 'react';
 import * as XLSX from 'xlsx';
 import { SheetLoader } from './LoadingSpinner';
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
-const parseMappedPOs = (ploAssessed) => {
-  const set = new Set();
-  if (ploAssessed && ploAssessed.trim()) {
-    ploAssessed.split(',').forEach(part => {
-      const n = parseInt(part.trim());
-      if (!isNaN(n) && n > 0) set.add(n);
-    });
-  }
-  return set;
-};
+import { computeCoursePOValues, computePOValues, summarizeBinaryPO } from '../../utils/poAttainment';
 
-// For each student row in coAttainmentData, compute PO values using:
-// PO[po] = MIN(MMULT(binaryAchievementRow, coPOMapColumn[po]), 1)
-// binaryAchievement[co] = coValues[co] >= 55 ? 1 : 0
-// coPOMap[co][po]       = 1 if po is in clo.ploAssessed, else 0
-const computePOValues = (coAttainmentData, clos, programOutcomes) => {
-  if (!coAttainmentData || !clos || !programOutcomes) return [];
-  return coAttainmentData.map(studentRow => {
-    const poValues = programOutcomes.map((_, poIdx) => {
-      const poNumber = poIdx + 1;
-      const mmult = clos.reduce((sum, clo) => {
-        const cn = (clo.cloNumber || '').toString().replace('CLO', 'CO');
-        const pct = studentRow.coValues[cn] || 0;
-        const binary = pct >= 55 ? 1 : 0;
-        const mapped = parseMappedPOs(clo.ploAssessed || '').has(poNumber) ? 1 : 0;
-        return sum + binary * mapped;
-      }, 0);
-      return Math.min(mmult, 1);
-    });
-    return { rollNumber: studentRow.rollNumber, poValues };
-  });
-};
-
-// Variant using combinedCOPOMatrix ({ CO1: [1,3,5], CO2: [2,4], ... }) for CO-PO mapping.
-// Used for Theory+Lab table where the Combined CO-PO Mapping table is the source.
-const computePOValuesCombined = (coAttainmentData, combinedCOPOMatrix, programOutcomes) => {
-  if (!coAttainmentData || !combinedCOPOMatrix || !programOutcomes) return [];
-  return coAttainmentData.map(studentRow => {
-    const poValues = programOutcomes.map((_, poIdx) => {
-      const poNumber = poIdx + 1;
-      const mmult = Object.keys(combinedCOPOMatrix).reduce((sum, cn) => {
-        const pct = studentRow.coValues[cn] || 0;
-        const binary = pct >= 55 ? 1 : 0;
-        const mapped = combinedCOPOMatrix[cn].includes(poNumber) ? 1 : 0;
-        return sum + binary * mapped;
-      }, 0);
-      return Math.min(mmult, 1);
-    });
-    return { rollNumber: studentRow.rollNumber, poValues };
-  });
-};
-
-// ─── Generic PO table (placeholder rows, no computed values) ─────────────────
 const POTablePlaceholder = ({ title, programOutcomes, poCalcStudents }) => (
   <div style={{ marginTop: '20px' }}>
     <h4 style={{ marginBottom: '15px', color: '#065f46' }}>{title}</h4>
@@ -100,7 +48,6 @@ const POTableComputed = ({ title, programOutcomes, computedRows, showYCount = fa
     );
   }
 
-  const totalStudents = computedRows.length;
 
   return (
     <div style={{ marginTop: '20px' }}>
@@ -129,7 +76,7 @@ const POTableComputed = ({ title, programOutcomes, computedRows, showYCount = fa
                   fontWeight: val > 0 ? '600' : 'normal',
                   backgroundColor: val > 0 ? '#d4edda' : 'white',
                 }}>
-                  {val}
+                  {val ?? '--'}
                 </td>
               ))}
             </tr>
@@ -142,10 +89,7 @@ const POTableComputed = ({ title, programOutcomes, computedRows, showYCount = fa
                 Y count
               </td>
               {programOutcomes.map((_, pIdx) => {
-                // =IF(COUNTIF(col,0)>=$D$135,"--",COUNTIF(col,1))
-                // $D$135 = total number of students
-                const zeroCount = computedRows.filter(r => r.poValues[pIdx] === 0).length;
-                const val = zeroCount >= totalStudents ? '--' : computedRows.filter(r => r.poValues[pIdx] === 1).length;
+                const val = summarizeBinaryPO(computedRows, pIdx)?.count ?? '--';
                 return (
                   <td key={pIdx} style={{ textAlign: 'center', fontWeight: 'bold' }}>
                     {val}
@@ -158,11 +102,8 @@ const POTableComputed = ({ title, programOutcomes, computedRows, showYCount = fa
                 Achieved(%)
               </td>
               {programOutcomes.map((_, pIdx) => {
-                // =IFERROR(C132/$B$135*100,"--")
-                // C132 = Y count for this PO; $B$135 = total students
-                const zeroCount = computedRows.filter(r => r.poValues[pIdx] === 0).length;
-                const yCount = zeroCount >= totalStudents ? null : computedRows.filter(r => r.poValues[pIdx] === 1).length;
-                const val = yCount == null ? '--' : parseFloat((yCount / totalStudents * 100).toFixed(2));
+                const summary = summarizeBinaryPO(computedRows, pIdx);
+                const val = summary ? Number((summary.proportion * 100).toFixed(2)) : '--';
                 return (
                   <td key={pIdx} style={{ textAlign: 'center', fontWeight: 'bold' }}>
                     {val === '--' ? '--' : `${val}%`}
@@ -194,41 +135,35 @@ const POCalcMaxSheet = ({ selectedCourse, clos, programOutcomes, poCalcStudents,
 
   // Compute Theory-only PO values:
   // MIN(MMULT(binaryAchievementRow, coPOMapColumn), 1)
-  const theoryPORows = computePOValues(theoryCoAttainmentData, clos, programOutcomes);
+  const theoryPORows = computeCoursePOValues(theoryCoAttainmentData, clos, programOutcomes, true);
 
   // Compute Lab-only PO values using the same formula with labCoAttainmentData:
   // MIN(MMULT(binaryLabAchievementRow, labCOPOMapColumn), 1)
-  const labPORows = computePOValues(labCoAttainmentData, clos, programOutcomes);
+  const labPORows = computeCoursePOValues(labCoAttainmentData, clos, programOutcomes, true);
 
   // Compute Theory+Lab PO values using combinedCoAttainmentData and combinedCOPOMatrix:
   // MIN(MMULT(binaryCombinedAchievementRow, combinedCOPOMapColumn), 1)
-  const combinedPORows = computePOValuesCombined(combinedCoAttainmentData, combinedCOPOMatrix, programOutcomes);
+  const combinedPORows = computePOValues(combinedCoAttainmentData, programOutcomes, combinedCOPOMatrix, true);
 
   // Theory+Lab(unnorm): same formula with unnormedCoAttainmentData and combinedCOPOMatrix
-  const unnormedPORows = computePOValuesCombined(unnormedCoAttainmentData, combinedCOPOMatrix, programOutcomes);
+  const unnormedPORows = computePOValues(unnormedCoAttainmentData, programOutcomes, combinedCOPOMatrix, true);
 
   // Theory+Lab(Eq Wt): same formula with equalWtCoAttainmentData and combinedCOPOMatrix
-  const equalWtPORows = computePOValuesCombined(equalWtCoAttainmentData, combinedCOPOMatrix, programOutcomes);
+  const equalWtPORows = computePOValues(equalWtCoAttainmentData, programOutcomes, combinedCOPOMatrix, true);
   const handleExportToExcel = () => {
-    const safeNum = v => { const n = Number(v); return isFinite(n) ? n : 0; };
     const wb = XLSX.utils.book_new();
     const poNames = programOutcomes.map((po, idx) => po.poCode || `PO${idx + 1}`);
 
     const buildSheet = (computedRows, withYCount = false) => {
       const header = ['Roll', ...poNames];
-      const dataRows = computedRows.map(row => [row.rollNumber, ...row.poValues.map(safeNum)]);
+      const dataRows = computedRows.map(row => [row.rollNumber, ...row.poValues.map(value => value ?? '--')]);
       const aoa = [header, ...dataRows];
       if (withYCount && computedRows.length > 0) {
-        const totalStudents = computedRows.length;
-        const yCountRow = ['Y count', ...programOutcomes.map((_, pIdx) => {
-          const zeroCount = computedRows.filter(r => r.poValues[pIdx] === 0).length;
-          return zeroCount >= totalStudents ? '--' : computedRows.filter(r => r.poValues[pIdx] === 1).length;
-        })];
-        const achievedRow = ['Achieved(%)', ...programOutcomes.map((_, pIdx) => {
-          const zeroCount = computedRows.filter(r => r.poValues[pIdx] === 0).length;
-          const yCount = zeroCount >= totalStudents ? null : computedRows.filter(r => r.poValues[pIdx] === 1).length;
-          return yCount == null ? '--' : parseFloat((yCount / totalStudents * 100).toFixed(2));
-        })];
+        const summaries = programOutcomes.map((_, pIdx) => summarizeBinaryPO(computedRows, pIdx));
+        const yCountRow = ['Y count', ...summaries.map(summary => summary?.count ?? '--')];
+        const achievedRow = ['Achieved(%)', ...summaries.map(summary => (
+          summary ? Number((summary.proportion * 100).toFixed(2)) : '--'
+        ))];
         aoa.push(yCountRow, achievedRow);
       }
       return XLSX.utils.aoa_to_sheet(aoa);

@@ -19,7 +19,7 @@ const SectionBModals = ({
   calculateDistB,
   getStudentCOTotalB,
   getStudentQuestionTotalB,
-  getStudentZeroCountB,
+  getStudentUnattemptedCountB,
   getStudentAnswerCombinationB,
   getStudentCODistributionB,
   formatNumber,
@@ -53,15 +53,15 @@ const SectionBModals = ({
 
     // Sheet 2: Student Analysis
     const coHeaders = sectionBRows.map(r => r.coNumber);
-    const header2 = ['Roll', ...coHeaders, 'Q 5', 'Q 6', 'Q 7', 'Q 8', 'Zero Count', 'Ans Combination', ...coHeaders.map(c => `${c} (Dist)`), 'Total'];
+    const header2 = ['Roll', ...coHeaders, 'Q 5', 'Q 6', 'Q 7', 'Q 8', 'Unattempted', 'Ans Combination', ...coHeaders.map(c => `${c} (Dist)`), 'Total'];
     const data2 = sectionBObtainedRows.map(studentRow => {
       const coTotals = sectionBRows.map(coRow => parseFloat(formatNumber(getStudentCOTotalB(studentRow, coRow.coNumber))) || 0);
       const qTotals = [1,2,3,4].map(q => parseFloat(formatNumber(getStudentQuestionTotalB(studentRow, q))) || 0);
-      const zeroCnt = getStudentZeroCountB(studentRow);
+      const unattempted = getStudentUnattemptedCountB(studentRow);
       const ansComb = getStudentAnswerCombinationB(studentRow);
       const coDists = sectionBRows.map(coRow => parseFloat(formatNumber(getStudentCODistributionB(studentRow, coRow.coNumber))) || 0);
       const total = parseFloat(formatNumber(coDists.reduce((s, v) => s + v, 0))) || 0;
-      return [studentRow.rollNumber || '-', ...coTotals, ...qTotals, zeroCnt, ansComb, ...coDists, total];
+      return [studentRow.rollNumber || '-', ...coTotals, ...qTotals, unattempted, ansComb, ...coDists, total];
     });
     const ws2 = XLSX.utils.aoa_to_sheet([header2, ...data2]);
     XLSX.utils.book_append_sheet(wb, ws2, 'Student Analysis');
@@ -188,7 +188,7 @@ const SectionBModals = ({
                     <th rowSpan="2">Roll</th>
                     <th colSpan={sectionBRows.length}>Total Marks Obtained Per CO</th>
                     <th colSpan="4">Q No.</th>
-                    <th rowSpan="2">Zero Count</th>
+                    <th rowSpan="2">Unattempted</th>
                     <th rowSpan="2">Ans Combination</th>
                     <th colSpan={sectionBRows.length}>CO Marks Distribution Per Student</th>
                     <th rowSpan="2">Total</th>
@@ -216,7 +216,7 @@ const SectionBModals = ({
                         </td>
                       ))}
                       <td style={{ textAlign: 'center', fontWeight: 'bold', backgroundColor: '#fff3cd' }}>
-                        {getStudentZeroCountB(studentRow)}
+                        {getStudentUnattemptedCountB(studentRow)}
                       </td>
                       <td style={{ textAlign: 'center', fontWeight: 'bold', backgroundColor: '#d4edda' }}>
                         {getStudentAnswerCombinationB(studentRow)}
