@@ -2,11 +2,13 @@ const TermExamMarks = require('../models/TermExamMarks');
 const Course = require('../models/Course');
 const User = require('../models/User');
 const TermExamAttainment = require('../models/TermExamAttainment');
+const MarkChangeLog = require('../models/MarkChangeLog');
 const { validateTermExamMarks } = require('../utils/termExamMarks');
+const { saveMarksWithLog, logMarkDeletions } = require('../utils/markChangeLog');
 
 exports.saveTermExamMarks = async (req, res) => {
   try {
-    const { studentId, courseId, section, marks, imageUrl } = req.body;
+    const { studentId, courseId, section, marks, imageUrl, ocrJobId } = req.body;
 
     if (!studentId || !courseId || !marks) {
       return res.status(400).json({
@@ -84,25 +86,27 @@ exports.saveTermExamMarks = async (req, res) => {
     const { error, totalMarks } = validateTermExamMarks(marks, section, allocation?.[allocationField]);
     if (error) return res.status(400).json({ success: false, message: error });
 
-    const termExamMarks = await TermExamMarks.findOneAndUpdate(
-      { 
-        student: studentId, 
-        course: courseId,
-        section: section || null
-      },
-      {
+    const termExamMarks = await saveMarksWithLog({
+      studentId,
+      courseId,
+      section,
+      update: {
         marks,
         totalMarks,
         imageUrl: imageUrl || null,
         enteredBy: req.user._id,
         lastModified: Date.now()
       },
-      {
-        new: true,
-        upsert: true,
-        runValidators: true
-      }
-    );
+      user: req.user,
+      ocrJobId
+    });
+
+    if (!termExamMarks) {
+      return res.status(409).json({
+        success: false,
+        message: 'These marks are being saved by someone else. Please try again.'
+      });
+    }
 
     res.status(200).json({
       success: true,
@@ -195,6 +199,53 @@ exports.getTermExamMarks = async (req, res) => {
   }
 };
 
+// Every save and deletion of a student's marks, newest first
+exports.getMarkHistory = async (req, res) => {
+  try {
+    const { studentId, courseId } = req.params;
+    const section = req.query.section || null;
+
+    // An admin can still read the history of a course that was deleted
+    if (req.user.role === 'teacher') {
+      const course = await Course.findById(courseId);
+      if (!course) {
+        return res.status(404).json({
+          success: false,
+          message: 'Course not found'
+        });
+      }
+
+      const isAssigned = course.assignedTeachers.some(assignment =>
+        String(assignment.teacher?._id || assignment.teacher) === String(req.user._id)
+          && (!section || assignment.section === section)
+      );
+      if (!isAssigned) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. You are not assigned to this course.'
+        });
+      }
+    }
+
+    const history = await MarkChangeLog.find({ student: studentId, course: courseId, section })
+      .sort({ createdAt: -1, _id: -1 })
+      .lean();
+
+    res.status(200).json({
+      success: true,
+      count: history.length,
+      data: history
+    });
+
+  } catch (error) {
+    console.error('Get mark history error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error fetching mark history'
+    });
+  }
+};
+
 exports.getCourseTermExamMarks = async (req, res) => {
   try {
     const { courseId } = req.params;
@@ -282,11 +333,9 @@ exports.deleteTermExamMarks = async (req, res) => {
       }
     }
 
-    const marks = await TermExamMarks.findOneAndDelete({
-      student: studentId,
-      course: courseId,
-      section: section || null
-    });
+    const filter = { student: studentId, course: courseId, section: section || null };
+    await logMarkDeletions(filter, req.user);
+    const marks = await TermExamMarks.findOneAndDelete(filter);
 
     if (!marks) {
       return res.status(404).json({

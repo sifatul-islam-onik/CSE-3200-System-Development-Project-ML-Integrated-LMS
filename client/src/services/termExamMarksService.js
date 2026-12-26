@@ -25,6 +25,13 @@ export const getTermExamMarks = async (studentId, courseId, section = null) => {
   return response.data;
 };
 
+// Get every recorded save and deletion of a student's marks, newest first
+export const getMarkHistory = async (studentId, courseId, section = null) => {
+  const params = section ? `?section=${section}` : '';
+  const response = await axios.get(`${API_URL}/term-exam-marks/${studentId}/${courseId}/history${params}`, getAuthHeader());
+  return response.data;
+};
+
 // Get all marks for a course
 export const getCourseTermExamMarks = async (courseId, section = null) => {
   const params = section ? `?section=${section}` : '';

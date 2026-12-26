@@ -8,6 +8,7 @@ const AssignmentAttainment = require('../models/AssignmentAttainment');
 const TermExamAttainment = require('../models/TermExamAttainment');
 const LabActivityAttainment = require('../models/LabActivityAttainment');
 const TermExamMarks = require('../models/TermExamMarks');
+const { logMarkDeletions } = require('../utils/markChangeLog');
 const { clearCache } = require('../middlewares/cacheMiddleware');
 
 const generateRandomPassword = () => {
@@ -1298,6 +1299,7 @@ exports.assignBatchToCourse = async (req, res) => {
       (oldAssignment.batch !== batch || oldAssignment.deptCode !== deptCode);
 
     if (isBatchChange) {
+      await logMarkDeletions({ course: courseId }, req.user);
       await Promise.all([
         CTAttainment.updateOne(
           { course: courseId },
@@ -1419,6 +1421,7 @@ exports.unassignBatchFromCourse = async (req, res) => {
       ab => !(ab.batch === batch && ab.deptCode === deptCode)
     );
 
+    await logMarkDeletions({ course: courseId }, req.user);
     await course.save();
 
     await Promise.all([

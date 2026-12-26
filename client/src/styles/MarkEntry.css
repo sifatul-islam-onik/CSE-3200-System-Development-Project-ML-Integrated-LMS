@@ -369,6 +369,56 @@
   border-color: #f59e0b;
 }
 
+.mark-history {
+  margin-top: 16px;
+}
+
+.mark-history-entry {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  font-size: 14px;
+  color: #1f2937;
+}
+
+.mark-history-author,
+.mark-history-note {
+  margin: 0;
+}
+
+.mark-history-note {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.mark-history-scroll {
+  overflow-x: auto;
+  margin-top: 8px;
+}
+
+.mark-history table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.mark-history th,
+.mark-history td {
+  padding: 6px 10px;
+  border: 1px solid #e5e7eb;
+  text-align: center;
+}
+
+.mark-history th {
+  background: #f9fafb;
+  font-weight: 600;
+}
+
+.mark-history .mark-history-corrected td {
+  background: #fef3c7;
+}
+
 .question-marks {
   background: #f9fafb;
   padding: 16px;

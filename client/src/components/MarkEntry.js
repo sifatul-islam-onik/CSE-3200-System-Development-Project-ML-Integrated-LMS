@@ -5,6 +5,7 @@ import { getTermExamMarks, saveTermExamMarks } from '../services/termExamMarksSe
 import { submitOCRJob, getOCRJobStatus, getQueueStatus } from '../services/ocrJobService';
 import { getSectionAData, saveSectionAData } from '../services/attainmentService';
 import { getCourseProfile } from '../services/courseProfileService';
+import MarkHistory from './MarkHistory';
 import '../styles/MarkEntry.css';
 
 const MarkEntry = ({ course, students, section, onClose }) => {
@@ -231,21 +232,22 @@ const MarkEntry = ({ course, students, section, onClose }) => {
       let marksLoaded = false;
       let imageLoaded = false;
       
-      // Priority 1: Check if there's a completed OCR job (from memory only, no lazy loading)
+      // Priority 1: Check in-memory cache. It receives the OCR marks when a job completes and the teacher's
+      // edits after that, so it must come before the OCR job, which still holds the uncorrected marks
       const ocrJob = ocrJobsRef.current.get(studentId);
       
-      if (ocrJob && ocrJob.status === 'completed' && ocrJob.marks) {
-        setMarks(ocrJob.marks);
-        marksLoaded = true;
-        imageLoaded = true; // Don't load image since we cleared it
-      }
-      
-      // Priority 2: Check in-memory cache (if not loaded from OCR job)
-      if (!marksLoaded && studentData[studentId]) {
+      if (studentData[studentId]) {
         setMarks(studentData[studentId].marks);
         setCapturedImage(studentData[studentId].image);
         marksLoaded = true;
         imageLoaded = true;
+      }
+      
+      // Priority 2: Check if there's a completed OCR job (from memory only, no lazy loading)
+      if (!marksLoaded && ocrJob && ocrJob.status === 'completed' && ocrJob.marks) {
+        setMarks(ocrJob.marks);
+        marksLoaded = true;
+        imageLoaded = true; // Don't load image since we cleared it
       }
       
       // Priority 3: Fetch from database (if not loaded from OCR job or cache)
@@ -267,8 +269,8 @@ const MarkEntry = ({ course, students, section, onClose }) => {
             setCapturedImage(prev => prev?.startsWith('blob:') ? prev : validImage);
           }
           
-          // Update in-memory cache only if we don't have fresher OCR job data
-          if (!ocrJob || ocrJob.status !== 'completed') {
+          // Update in-memory cache only if we don't have fresher OCR job data (the job may have completed during this request)
+          if (ocrJobsRef.current.get(studentId)?.status !== 'completed') {
             setStudentData(prev => ({
               ...prev,
               [studentId]: {
@@ -709,6 +711,9 @@ const MarkEntry = ({ course, students, section, onClose }) => {
     return flagged;
   }, [currentOcrJob, marks]);
 
+  // Sent with each save so the server can record the OCR readings next to the saved marks
+  const completedOcrJobId = currentOcrJob?.status === 'completed' ? currentOcrJob.jobId : null;
+
   // Manual save to database
   const handleSave = useCallback(async () => {
     const studentId = currentStudent._id;
@@ -720,7 +725,8 @@ const MarkEntry = ({ course, students, section, onClose }) => {
         section: normalizedSection,
         marks: marks,
         totalMarks: parseFloat(totalMarks),
-        imageUrl: capturedImage && !capturedImage.startsWith('blob:') && capturedImage !== 'skipped' ? capturedImage : null
+        imageUrl: capturedImage && !capturedImage.startsWith('blob:') && capturedImage !== 'skipped' ? capturedImage : null,
+        ocrJobId: completedOcrJobId
       });
       
       // Update saved marks to current marks
@@ -739,7 +745,7 @@ const MarkEntry = ({ course, students, section, onClose }) => {
       console.error('Error saving marks:', error);
       alert('Failed to save marks: ' + error.message);
     }
-  }, [currentStudent._id, currentStudent.name, currentStudent.roll, course._id, course.courseCode, normalizedSection, marks, totalMarks, capturedImage]);
+  }, [currentStudent._id, currentStudent.name, currentStudent.roll, course._id, course.courseCode, normalizedSection, marks, totalMarks, capturedImage, completedOcrJobId]);
 
   // Save and go to next student
   const handleNext = useCallback(async () => {
@@ -755,7 +761,8 @@ const MarkEntry = ({ course, students, section, onClose }) => {
           marks: marks,
           totalMarks: parseFloat(totalMarks),
           // Don't save blob URLs to database as they expire
-          imageUrl: capturedImage && !capturedImage.startsWith('blob:') && capturedImage !== 'skipped' ? capturedImage : null
+          imageUrl: capturedImage && !capturedImage.startsWith('blob:') && capturedImage !== 'skipped' ? capturedImage : null,
+          ocrJobId: completedOcrJobId
         });
         
         // Update in-memory cache (without blob URLs)
@@ -786,7 +793,7 @@ const MarkEntry = ({ course, students, section, onClose }) => {
       // All students completed
       onClose();
     }
-  }, [hasUnsavedChanges, currentStudent._id, course._id, normalizedSection, marks, totalMarks, capturedImage, currentStudentIndex, students.length, onClose]);
+  }, [hasUnsavedChanges, currentStudent._id, course._id, normalizedSection, marks, totalMarks, capturedImage, completedOcrJobId, currentStudentIndex, students.length, onClose]);
 
   // Go to previous student
   const handlePrevious = () => {
@@ -1362,6 +1369,14 @@ const MarkEntry = ({ course, students, section, onClose }) => {
                 <strong>Total Marks:</strong>
                 <span className="total-value">{totalMarks}</span>
               </div>
+
+              <MarkHistory
+                key={currentStudent._id}
+                studentId={currentStudent._id}
+                courseId={course._id}
+                section={normalizedSection}
+                savedMarks={savedMarks}
+              />
             </div>
           )}
           </div> {/* End of main content wrapper */}

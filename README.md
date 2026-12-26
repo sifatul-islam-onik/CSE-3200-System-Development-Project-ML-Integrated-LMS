@@ -123,7 +123,7 @@ The backend (`server/server.js`) initializes in this sequence:
 | `programOutcomeRoutes.js` | `/api/program-outcomes` | PO listing and admin update |
 | `copoMappingRoutes.js` | `/api` | CO-PO mappings, matrix and PO attainment |
 | `courseProposalRoutes.js` | `/api/course-proposals` | Teacher proposals and admin review |
-| `termExamMarksRoutes.js` | `/api/term-exam-marks` | Save/get/delete exam marks |
+| `termExamMarksRoutes.js` | `/api/term-exam-marks` | Save/get/delete exam marks, mark change log |
 | `attainmentRoutes.js` | `/api/attainment` | CT/Assignment/Lab/Section A workflows and sheet data |
 | `courseProfileRoutes.js` | `/api/course-profile` | Course profile read/update |
 | `ocrRoutes.js` | `/api/ocr` | OCR submit, status, queue status, job list/delete |
@@ -145,12 +145,31 @@ The backend (`server/server.js`) initializes in this sequence:
    - marks recognised with a score below 0.90;
    - digits rejected below the 0.55 threshold;
    - every row from a row label that could not be read, when marks follow it, because those rows may have moved up by one.
+9. Each save adds an entry to the mark change log (next section).
 
 Security characteristics:
 
 - Rejects non-data-URI image URLs (SSRF mitigation).
 - Payload size limits in API server.
 - ML endpoint protected by `X-API-Key`.
+
+### Mark Change Log
+
+Every save and deletion of a student's term exam marks adds one entry to the `markchangelogs` collection. An entry holds:
+
+- the user (id, name and email) and the time;
+- the OCR job that pre-filled the grid, if any;
+- for each changed cell: the OCR reading, the previous mark, the saved mark, and whether the grid had highlighted the cell.
+
+Cells saved differently from the OCR reading are listed on the first save that used it, including marks that OCR read in a blank cell and the teacher cleared.
+
+Teachers assigned to the section open the log with **History** below the marks grid. The API is `GET /api/term-exam-marks/:studentId/:courseId/history?section=A`, for those teachers and for admins.
+
+- The entry is written before the marks, and withdrawn if the marks cannot be saved, so marks saved through the API always have an entry.
+- The server takes the OCR readings from its own job record, not from the browser. Job records expire after 24 hours. Marks saved later than that are still logged, but without the readings (`ocrReadingFound: false`).
+- No API route edits or removes entries. They remain after the marks are deleted, the course batch is changed, or an account is removed.
+- The log covers term exam marks only, not CT, assignment or lab marks. It does not record who viewed marks, and it cannot detect changes made directly in the database.
+- No migration is needed. For marks saved by an earlier version, the log starts at the next save and records the marks it replaced.
 
 ---
 
@@ -326,6 +345,7 @@ The backend tests are designed to cover both base models and integration behavio
 - **User Model Tests (`models/User.test.js`):** Used to validate schema constraints, require role designations, verify data encryptions, and assure no invalid entries can be saved to the database.
 - **Authentication Integration (`controllers/authController.test.js`):** Used to verify the system login flows. It ensures passwords are valid, correct JWT tokens are generated, and role-based metadata is assigned directly upon login.
 - **Attainment Integration (`controllers/attainmentController.test.js`):** Used to test the most complex module: Core OBE Business Logic. It verifies that Teachers have proper role permissions, evaluates saving structures for Continuous Assessment (CT/Assignments) marks, and successfully intercepts/purges data cache pipelines during resets.
+- **Mark Change Log Integration (`controllers/markChangeLog.test.js`):** Used to check that each save and deletion of term exam marks is logged with the user, time, OCR reading, previous mark and saved mark; that marks and log entries are never saved without each other; that entries outlast the marks, batch and account; that expired OCR jobs or an unavailable Redis do not block saving; and who can read the log.
 - **Course Integration (`controllers/courseController.test.js`):** Used to validate curriculum creation. Ensures that only System Admins can create courses, parses specific course codes (e.g. Sessional/Theory odd-even digit constraints), processes KPA arrays, and enforces appropriate reading roles.
 - **Program Outcome Integration (`controllers/programOutcomeController.test.js`):** Used to check PO listing and lookup by code, and that only an authenticated admin can update a PO.
 - **Worker Registry Unit Tests (`utils/workerRegistry.test.js`):** Used to check OCR worker routing on failure: a worker whose connection fails is excluded at once, readmitted after its next successful health check, and kept out while health checks keep failing.
@@ -352,6 +372,7 @@ The frontend test suite uses the default Create React App Jest setup (`react-scr
 - **Helpers Utility Tests (`src/__tests__/utils/helpers.js`):** Validates retry behavior, debounce/throttle timing logic, safe JSON parsing fallback, and async batch processing.
 - **Token Storage Utility Tests (`src/__tests__/utils/tokenUtils.js`):** Validates token save/read/clear behavior in `localStorage`.
 - **Protected Route Helper Tests (`src/__tests__/components/ProtectedRoute.js`):** Validates authentication checks, user parsing, role extraction, and logout cleanup behavior.
+- **Mark Entry Tests (`src/__tests__/components/MarkEntry.js`):** Validates that a teacher's corrections to OCR marks are kept when returning to a student, that the OCR job is sent with the marks it pre-filled, and that the history shows the OCR reading next to the saved mark.
 
 To run frontend tests:
 ```bash

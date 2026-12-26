@@ -8,6 +8,8 @@ router.post('/', authenticateUser, authorizeRoles('teacher', 'admin'), termExamM
 
 router.get('/:studentId/:courseId', authenticateUser, termExamMarksController.getTermExamMarks);
 
+router.get('/:studentId/:courseId/history', authenticateUser, authorizeRoles('teacher', 'admin'), termExamMarksController.getMarkHistory);
+
 router.get('/course/:courseId', authenticateUser, authorizeRoles('teacher', 'admin'), termExamMarksController.getCourseTermExamMarks);
 
 router.delete('/:studentId/:courseId', authenticateUser, authorizeRoles('teacher', 'admin'), termExamMarksController.deleteTermExamMarks);
