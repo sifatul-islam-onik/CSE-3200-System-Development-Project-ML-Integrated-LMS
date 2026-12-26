@@ -388,7 +388,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the server and client test suit
 
 ## Reproducing the Benchmark
 
-The scripts in `ml_server/benchmark/` and `server/benchmark/` produce the OCR and throughput results reported in the OBESynK paper. All results were produced with release `v1.0.2`, on CPU only.
+The original OCR and throughput benchmarks used OBESynK v1.0.2. For Revision 3, we repeated the OCR benchmarks, including the matched-input comparison, the review-flag check and the queue tests on [OBESynK v1.0.4](https://github.com/sifatul-islam-onik/CSE-3200-System-Development-Project-ML-Integrated-LMS/releases/tag/v1.0.4). The revision reports the v1.0.4 results. Both releases used CPU inference. To reproduce the revised benchmarks, check out `v1.0.4` and use the scripts in `ml_server/benchmark/` and `server/benchmark/`.
 
 ### Data
 
@@ -444,7 +444,61 @@ python benchmark/analyze.py --runs $RUNS --gt $DATA/ground_truth.json --manifest
 - `a0_error_cells.csv`: every error of the full pipeline, with its cause.
 - `per_writer.csv`, `per_image.csv` and `threshold_sweep.csv`: the per-writer, per-image and threshold breakdowns.
 
-Processing times depend on the hardware. The paper's times were measured on an Intel Core i3-1215U laptop with 16 GB RAM. The extracted marks were identical on the two laptops tested.
+For Tables 6 and 7, use the test rows in `main_table.csv`. The full pipeline on original photographs averaged 27.6 s per image (Table 6, Table 7 and the Impact section). The `full_client` run averaged 24.1 s and direct OCR on original photographs averaged 14.9 s (Table 6). These are separate from the matched-input comparison below. The laptop had an Intel Core i3-1215U and 16 GB RAM.
+
+### Matched-input comparison at web-client size
+
+For this comparison, prepare the 70 held-out images once and give both methods the same JPEGs. The preparation applies EXIF orientation, Lanczos resizing to a maximum side of 1,920 pixels and JPEG quality 92. Direct OCR then uses its own 960-pixel detector limit. The comparison used Ubuntu under WSL on the same laptop, with two logical CPUs, two inference threads per model and one pipeline running at a time.
+
+From `ml_server/` in Bash, use a fresh output directory. The explicit image list overrides the preparation script's default of 30 development images.
+
+```bash
+PAIR=$(mktemp -d)
+test_images=(image_{31..100}.jpg)
+names=$(IFS=,; echo "${test_images[*]}")
+python benchmark/make_client_inputs.py --images "$DATA/images" --out "$PAIR/inputs" --names "$names"
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+for config in direct_ocr full; do
+  python - "$PAIR" "$DATA" "$config" "${test_images[@]}" <<'PY'
+from functools import partial
+import sys
+sys.path.insert(0, "benchmark")
+import paddleocr
+import run_ocr_benchmark as benchmark
+
+pair, data, config, *images = sys.argv[1:]
+paddleocr.PaddleOCR = partial(paddleocr.PaddleOCR, device="cpu", cpu_threads=2)
+for name in ("LayoutDetection", "TableCellsDetection", "TextRecognition"):
+    setattr(benchmark, name, partial(getattr(benchmark, name), device="cpu", cpu_threads=2))
+sys.argv = ["run_ocr_benchmark.py", "--config", config, "--images", f"{pair}/inputs",
+            "--gt", f"{data}/ground_truth.json", "--out", f"{pair}/{config}", "--only", *images]
+benchmark.main()
+PY
+done
+
+python - "$PAIR" "$DATA" "${test_images[@]}" <<'PY'
+import json
+from pathlib import Path
+import sys
+sys.path.insert(0, "benchmark")
+import analyze
+
+pair, data, *images = sys.argv[1:]
+truth = json.loads((Path(data) / "ground_truth.json").read_text())
+outcomes = {}
+for config in ("full", "direct_ocr"):
+    runs = analyze.load_run(Path(pair) / config)
+    if set(runs) != set(images) or any(row["status"] != "ok" for row in runs.values()):
+        raise RuntimeError(f"Incomplete run: {config}")
+    outcomes[config] = {im: analyze.compare(truth[im], runs[im]["marks"]) for im in images}
+    scores = analyze.metrics(outcomes[config])
+    times = analyze.timing_stats([runs[im]["timing"]["total_s"] for im in images])
+    print(config, scores["correct"], "of", scores["populated"], "mean seconds", times["mean"])
+print("Full only, direct only, exact p:", analyze.mcnemar_vs(outcomes["full"], outcomes["direct_ocr"], images))
+PY
+```
+
+The full pipeline matched 727 of 731 populated cells in 12.2 s per image. Direct OCR matched 724 in 5.5 s per image (exact two-sided McNemar p = .51). The timer covers OCR and mark mapping. Image preparation, model loading, upload, queue waiting, review and saving are outside this interval.
 
 ### Throughput and failure handling
 
